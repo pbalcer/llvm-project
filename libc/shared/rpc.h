@@ -182,18 +182,36 @@ template <bool Invert> struct Process {
 #endif
   }
 
+  /// Relaxed accesses to the mailboxes. Not every SPIR-V device supports
+  /// atomics on host memory (e.g. Intel GPUs under Level Zero), so use plain
+  /// volatile word accesses there. The fence keeps a polling load from being
+  /// served from a stale device cache.
+  RPC_ATTRS static uint32_t load_mailbox(RPC_GLOBAL const uint32_t *ptr) {
+#ifdef __SPIRV__
+    __scoped_atomic_thread_fence(__ATOMIC_ACQUIRE, __MEMORY_SCOPE_SYSTEM);
+    return *reinterpret_cast<RPC_GLOBAL const volatile uint32_t *>(ptr);
+#else
+    return __scoped_atomic_load_n(ptr, __ATOMIC_RELAXED, __MEMORY_SCOPE_SYSTEM);
+#endif
+  }
+  RPC_ATTRS static void store_mailbox(RPC_GLOBAL uint32_t *ptr, uint32_t val) {
+#ifdef __SPIRV__
+    *reinterpret_cast<RPC_GLOBAL volatile uint32_t *>(ptr) = val;
+#else
+    __scoped_atomic_store_n(ptr, val, __ATOMIC_RELAXED, __MEMORY_SCOPE_SYSTEM);
+#endif
+  }
+
   /// Retrieve the inbox state from memory shared between processes.
   RPC_ATTRS uint32_t load_inbox(uint64_t lane_mask, uint32_t index) const {
     return rpc::broadcast_value(
-        lane_mask, __scoped_atomic_load_n(&inbox[index], __ATOMIC_RELAXED,
-                                          __MEMORY_SCOPE_SYSTEM));
+        lane_mask, load_mailbox(&inbox[index]));
   }
 
   /// Retrieve the outbox state from memory shared between processes.
   RPC_ATTRS uint32_t load_outbox(uint64_t lane_mask, uint32_t index) const {
     return rpc::broadcast_value(
-        lane_mask, __scoped_atomic_load_n(&outbox[index], __ATOMIC_RELAXED,
-                                          __MEMORY_SCOPE_SYSTEM));
+        lane_mask, load_mailbox(&outbox[index]));
   }
 
   /// Signal to the other process that this one is finished with the buffer.
@@ -206,8 +224,7 @@ template <bool Invert> struct Process {
     rpc::sync_lane(lane_mask);
     __scoped_atomic_thread_fence(__ATOMIC_RELEASE, __MEMORY_SCOPE_SYSTEM);
     if (rpc::is_first_lane(lane_mask))
-      __scoped_atomic_store_n(&outbox[index], inverted_outbox, __ATOMIC_RELAXED,
-                              __MEMORY_SCOPE_SYSTEM);
+      store_mailbox(&outbox[index], inverted_outbox);
     return inverted_outbox;
   }
 

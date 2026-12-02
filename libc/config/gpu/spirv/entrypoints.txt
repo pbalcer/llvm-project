@@ -95,6 +95,29 @@ set(TARGET_LIBC_ENTRYPOINTS
     libc.src.stdlib.lldiv
     libc.src.stdlib.rand
     libc.src.stdlib.srand
+
+    # stdlib.h entrypoints that use the RPC server or the GPU allocator
+    libc.src.stdlib._Exit
+    libc.src.stdlib.abort
+    libc.src.stdlib.aligned_alloc
+    libc.src.stdlib.atexit
+    libc.src.stdlib.calloc
+    libc.src.stdlib.exit
+    libc.src.stdlib.free
+    libc.src.stdlib.malloc
+    libc.src.stdlib.realloc
+
+    # stdio.h entrypoints, served over RPC
+    libc.src.stdio.fflush
+    libc.src.stdio.fputc
+    libc.src.stdio.fputs
+    libc.src.stdio.fwrite
+    libc.src.stdio.putc
+    libc.src.stdio.putchar
+    libc.src.stdio.puts
+    libc.src.stdio.stderr
+    libc.src.stdio.stdin
+    libc.src.stdio.stdout
 )
 
 set(TARGET_LIBM_ENTRYPOINTS

@@ -130,7 +130,13 @@ LIBC_INLINE uint64_t fixed_frequency_clock() {
   return __builtin_readsteadycounter();
 }
 
+#ifdef __SPIRV__
+// Not every SPIR-V consumer implements SPV_KHR_shader_clock (e.g. older Intel
+// GPU compilers don't); this is only used as a source of entropy.
+LIBC_INLINE uint64_t processor_clock() { return 0; }
+#else
 LIBC_INLINE uint64_t processor_clock() { return __builtin_readcyclecounter(); }
+#endif
 
 } // namespace gpu
 } // namespace LIBC_NAMESPACE_DECL

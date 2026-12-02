@@ -797,6 +797,8 @@ inline RPCStatus handle_libc_opcodes(Server::Port &port, uint32_t num_lanes) {
   switch (num_lanes) {
   case 1:
     return internal::handle_port_impl<1>(port);
+  case 16:
+    return internal::handle_port_impl<16>(port);
   case 32:
     return internal::handle_port_impl<32>(port);
   case 64:
