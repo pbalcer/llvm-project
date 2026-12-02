@@ -390,6 +390,7 @@ class SPIRVEmitIntrinsicsImpl
   bool runOnFunction(Function &F);
   bool postprocessTypes(Module &M);
   bool processFunctionPointers(Module &M);
+  bool alignParamTypesWithFunctionPointerType(Function &F, FunctionType *FPTy);
   void parseFunDeclarations(Module &M);
   void useRoundingMode(ConstrainedFPIntrinsic *FPI, IRBuilder<> &B);
   bool processMaskedMemIntrinsic(IntrinsicInst &I);
@@ -3702,8 +3703,11 @@ Type *SPIRVEmitIntrinsicsImpl::deduceFunParamElementType(
   SmallVector<std::pair<Function *, unsigned>> Lookup;
   // search in function's call sites
   for (User *U : F->users()) {
+    // Only direct calls of F tell anything about F's parameters; F may also
+    // be used as an operand of a call (e.g. an intrinsic or a call taking F
+    // as a function pointer), whose arguments are unrelated to F's params.
     CallInst *CI = dyn_cast<CallInst>(U);
-    if (!CI || OpIdx >= CI->arg_size())
+    if (!CI || CI->getCalledOperand() != F || OpIdx >= CI->arg_size())
       continue;
     Value *OpArg = CI->getArgOperand(OpIdx);
     if (!isPointerTy(OpArg->getType()))
@@ -3778,7 +3782,7 @@ void SPIRVEmitIntrinsicsImpl::processParamTypesByFunHeader(Function *F,
     // search in function's call sites
     for (User *U : F->users()) {
       CallInst *CI = dyn_cast<CallInst>(U);
-      if (!CI || OpIdx >= CI->arg_size())
+      if (!CI || CI->getCalledOperand() != F || OpIdx >= CI->arg_size())
         continue;
       Value *OpArg = CI->getArgOperand(OpIdx);
       if (!isPointerTy(OpArg->getType()))
@@ -3850,8 +3854,55 @@ static FunctionType *getFunctionPointerElemType(Function *F,
              : FTy;
 }
 
+// A function's pointer type may be fixed early, e.g. when the function first
+// appears as an operand of a constant aggregate (a vtable): that type is then
+// baked into the aggregate's deduced type, before the function's own
+// parameter element types are deduced from its body. Make the formal
+// parameters agree with that function pointer type, so that the function
+// definition and its OpConstantFunctionPointerINTEL have the same
+// OpTypeFunction; the deduced element types are recovered by ptrcasts.
+bool SPIRVEmitIntrinsicsImpl::alignParamTypesWithFunctionPointerType(
+    Function &F, FunctionType *FPTy) {
+  if (FPTy->getNumParams() != F.arg_size())
+    return false;
+  bool Changed = false;
+  for (Argument &Arg : F.args()) {
+    Type *ParamTy = FPTy->getParamType(Arg.getArgNo());
+    if (!isUntypedPointerTy(Arg.getType()) || hasPointeeTypeAttr(&Arg) ||
+        !isPointerTy(ParamTy))
+      continue;
+    Type *I8Ty = IntegerType::getInt8Ty(F.getContext());
+    Type *FPElemTy = getPointeeType(ParamTy);
+    if (!FPElemTy)
+      FPElemTy = I8Ty;
+    FPElemTy = normalizeType(FPElemTy, CanUseAnyVectorRank);
+    Type *ElemTy = GR->findDeducedElementType(&Arg);
+    if (!ElemTy)
+      ElemTy = I8Ty;
+    if (ElemTy == FPElemTy || isa<TargetExtType>(ElemTy))
+      continue;
+    CallInst *AssignCI = GR->findAssignPtrTypeInstr(&Arg);
+    CallInst *PtrCast = buildSpvPtrcast(&F, &Arg, ElemTy);
+    Arg.replaceUsesWithIf(PtrCast, [&](Use &U) {
+      return U.getUser() != PtrCast && U.getUser() != AssignCI;
+    });
+    if (AssignCI) {
+      GR->updateAssignType(
+          AssignCI, &Arg,
+          getNormalizedPoisonValue(FPElemTy, CanUseAnyVectorRank));
+    } else {
+      IRBuilder<> B(F.getContext());
+      B.SetInsertPointPastAllocas(&F);
+      GR->buildAssignPtr(B, FPElemTy, &Arg);
+    }
+    Changed = true;
+  }
+  return Changed;
+}
+
 bool SPIRVEmitIntrinsicsImpl::processFunctionPointers(Module &M) {
   SmallVector<Function *> Worklist;
+  bool Changed = false;
   for (auto &F : M) {
     if (F.isIntrinsic())
       continue;
@@ -3871,6 +3922,8 @@ bool SPIRVEmitIntrinsicsImpl::processFunctionPointers(Module &M) {
       if (F.user_empty())
         continue;
       Type *FPElemTy = GR->findDeducedElementType(&F);
+      if (auto *FPTy = dyn_cast_or_null<FunctionType>(FPElemTy))
+        Changed |= alignParamTypesWithFunctionPointerType(F, FPTy);
       if (!FPElemTy)
         FPElemTy = getFunctionPointerElemType(&F, GR);
       for (User *U : F.users()) {
@@ -3887,7 +3940,7 @@ bool SPIRVEmitIntrinsicsImpl::processFunctionPointers(Module &M) {
     }
   }
   if (Worklist.empty())
-    return false;
+    return Changed;
 
   LLVMContext &Ctx = M.getContext();
   Function *SF = getOrCreateBackendServiceFunction(M);

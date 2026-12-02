@@ -141,6 +141,11 @@ struct L0GlobalHandlerTy final : public GenericGlobalHandlerTy {
                                     DeviceImageTy &Image,
                                     GlobalTy &DeviceGlobal) override;
 
+  /// Images may be plain SPIR-V rather than ELF; fall back to querying the
+  /// loaded modules.
+  bool isSymbolInImage(GenericDeviceTy &Device, DeviceImageTy &Image,
+                       StringRef SymName) override;
+
 protected:
   bool isExportedSymbol(uint32_t Flags) override;
 };

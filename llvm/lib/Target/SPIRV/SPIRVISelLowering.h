@@ -79,6 +79,14 @@ public:
   AtomicExpansionKind
   shouldCastAtomicRMWIInIR(AtomicRMWInst *RMWI) const override;
   AtomicExpansionKind shouldCastAtomicLoadInIR(LoadInst *LI) const override;
+  AtomicExpansionKind shouldExpandAtomicLoadInIR(const LoadInst *LI) const override;
+  AtomicExpansionKind shouldExpandAtomicStoreInIR(const StoreInst *SI) const override;
+
+  /// Whether the target only supports 32- and 64-bit atomics.
+  bool hasOnlyWordAtomics() const;
+  /// Whether an atomic of type \p Ty needs to be expanded to a masked operation
+  /// on the containing word.
+  bool isSubWordAtomic(Type *Ty) const;
   AtomicExpansionKind shouldCastAtomicStoreInIR(StoreInst *SI) const override;
 
   bool shouldIssueAtomicLoadForAtomicEmulationLoop() const override {

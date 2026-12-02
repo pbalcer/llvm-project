@@ -34,7 +34,31 @@ SPIRVTargetLowering::SPIRVTargetLowering(const TargetMachine &TM,
   // bits wide, as defined in SPIR-V legalizer. Currently, spirv-val doesn't
   // consider 128-bit OpTypeInt as valid either.
   setMaxAtomicSizeInBitsSupported(64);
-  setMinCmpXchgSizeInBits(8);
+  // Intel's OpenCL / Level Zero drivers only support 32- and 64-bit atomics, so
+  // smaller atomics are expanded to masked operations on the containing word.
+  setMinCmpXchgSizeInBits(hasOnlyWordAtomics() ? 32 : 8);
+}
+
+bool SPIRVTargetLowering::hasOnlyWordAtomics() const {
+  return STI.getTargetTriple().getVendor() == Triple::Intel;
+}
+
+bool SPIRVTargetLowering::isSubWordAtomic(Type *Ty) const {
+  return hasOnlyWordAtomics() && Ty->isIntegerTy() &&
+         Ty->getPrimitiveSizeInBits() < getMinCmpXchgSizeInBits();
+}
+
+TargetLowering::AtomicExpansionKind
+SPIRVTargetLowering::shouldExpandAtomicLoadInIR(const LoadInst *LI) const {
+  return isSubWordAtomic(LI->getType()) ? AtomicExpansionKind::CmpXChg
+                                        : AtomicExpansionKind::None;
+}
+
+TargetLowering::AtomicExpansionKind
+SPIRVTargetLowering::shouldExpandAtomicStoreInIR(const StoreInst *SI) const {
+  return isSubWordAtomic(SI->getValueOperand()->getType())
+             ? AtomicExpansionKind::Expand
+             : AtomicExpansionKind::None;
 }
 
 // Returns true of the types logically match, as defined in
@@ -766,6 +790,8 @@ bool SPIRVTargetLowering::insertLogicalCopyOnResult(
 
 TargetLowering::AtomicExpansionKind
 SPIRVTargetLowering::shouldExpandAtomicRMWInIR(const AtomicRMWInst *RMW) const {
+  if (isSubWordAtomic(RMW->getType()))
+    return AtomicExpansionKind::CmpXChg;
   switch (RMW->getOperation()) {
   case AtomicRMWInst::FAdd:
   case AtomicRMWInst::FSub:

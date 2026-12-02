@@ -96,6 +96,11 @@ SPIRVSubtarget::SPIRVSubtarget(const Triple &TT, const std::string &CPU,
     Extensions.insert(SPIRV::Extension::SPV_INTEL_function_pointers);
     Extensions.insert(
         SPIRV::Extension::SPV_EXT_relaxed_printf_string_address_space);
+    // Supported by Intel's GPU compiler, e.g. for 128-bit integers.
+    Extensions.insert(
+        SPIRV::Extension::SPV_ALTERA_arbitrary_precision_integers);
+    // Used to lower llvm.readcyclecounter.
+    Extensions.insert(SPIRV::Extension::SPV_KHR_shader_clock);
   }
   if (TargetTriple.getVendor() == Triple::AMD)
     Extensions = SPIRVExtensionsParser::getValidExtensions(TargetTriple,

@@ -840,6 +840,9 @@ bool AtomicExpandImpl::expandAtomicLoadToCmpXchg(LoadInst *LI) {
   LI->replaceAllUsesWith(Loaded);
   LI->eraseFromParent();
 
+  // The cmpxchg may need to be expanded itself, e.g. if it is smaller than the
+  // target supports.
+  tryExpandAtomicCmpXchg(Pair);
   return true;
 }
 

@@ -73,10 +73,12 @@ static uint32_t getFunctionControl(const Function &F,
   else if (F.hasFnAttribute(Attribute::AttrKind::AlwaysInline))
     FuncControl |= static_cast<uint32_t>(SPIRV::FunctionControl::Inline);
 
+  // SPIR-V's Const promises that the function neither accesses global memory
+  // nor dereferences its parameters, Pure only that it has no side effects.
   if (MemEffects.doesNotAccessMemory())
-    FuncControl |= static_cast<uint32_t>(SPIRV::FunctionControl::Pure);
-  else if (MemEffects.onlyReadsMemory())
     FuncControl |= static_cast<uint32_t>(SPIRV::FunctionControl::Const);
+  else if (MemEffects.onlyReadsMemory())
+    FuncControl |= static_cast<uint32_t>(SPIRV::FunctionControl::Pure);
 
   if (ST->canUseExtension(SPIRV::Extension::SPV_INTEL_optnone) ||
       ST->canUseExtension(SPIRV::Extension::SPV_EXT_optnone))
@@ -276,7 +278,14 @@ bool SPIRVCallLowering::lowerFormalArguments(MachineIRBuilder &MIRBuilder,
         if (MDString *MDName = getOCLKernelArgName(F, i))
           ArgName = MDName->getString();
       buildOpName(VRegs[i][0], ArgName, MIRBuilder);
-      if (isPointerTyOrWrapper(Arg.getType()) && !ST->isShader()) {
+      // dereferenceable(N) only says that at least N bytes may be accessed,
+      // whereas MaxByteOffset promises that no more are: only derive it for
+      // kernel arguments, where it describes the buffer the host passes in.
+      // On other functions it is unsound in general, and Intel's GPU compiler
+      // miscompiles accesses through such parameters when they point into the
+      // caller's private memory.
+      if (isPointerTyOrWrapper(Arg.getType()) && !ST->isShader() &&
+          F.getCallingConv() == CallingConv::SPIR_KERNEL) {
         auto DerefBytes = static_cast<unsigned>(Arg.getDereferenceableBytes());
         if (DerefBytes != 0 && ST->isAtLeastSPIRVVer(VersionTuple(1, 1)))
           buildOpDecorate(VRegs[i][0], MIRBuilder,
@@ -438,7 +447,15 @@ bool SPIRVCallLowering::lowerFormalArguments(MachineIRBuilder &MIRBuilder,
   bool hasFunctionPointers =
       ST->canUseExtension(SPIRV::Extension::SPV_INTEL_function_pointers);
   if (hasFunctionPointers) {
-    if (F.hasFnAttribute("referenced-indirectly")) {
+    // Without the decoration, consumers (e.g. Intel's GPU compiler) don't
+    // compile a function to be callable through a pointer, so also decorate
+    // any function whose address is taken.
+    if (F.hasFnAttribute("referenced-indirectly") ||
+        (F.getCallingConv() != CallingConv::SPIR_KERNEL &&
+         F.hasAddressTaken(/*PutOffender=*/nullptr,
+                           /*IgnoreCallbackUses=*/false,
+                           /*IgnoreAssumeLikeCalls=*/true,
+                           /*IgnoreLLVMUsed=*/true))) {
       assert((F.getCallingConv() != CallingConv::SPIR_KERNEL) &&
              "Unexpected 'referenced-indirectly' attribute of the kernel "
              "function");

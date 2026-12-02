@@ -152,8 +152,8 @@ public:
 
   /// Returns whether the symbol named \p SymName is present in the given \p
   /// Image.
-  bool isSymbolInImage(GenericDeviceTy &Device, DeviceImageTy &Image,
-                       StringRef SymName);
+  virtual bool isSymbolInImage(GenericDeviceTy &Device, DeviceImageTy &Image,
+                               StringRef SymName);
 
   /// Get the address and size of a global in the image. If the global exists
   /// but has no contents in the image (e.g. `.bss`), succeeds with a null

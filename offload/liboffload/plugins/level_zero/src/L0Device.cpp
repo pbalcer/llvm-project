@@ -291,6 +291,12 @@ L0DeviceTy::getOrCreateQueue(__tgt_async_info *AsyncInfo,
   return Queue;
 }
 
+void L0DeviceTy::notifyRPCLaunch(__tgt_async_info *AsyncInfo) {
+  std::lock_guard<std::mutex> Lock(RPCLaunchesMutex);
+  ++RPCLaunches[AsyncInfo];
+  Plugin.getRPCServer().Thread->notify();
+}
+
 Error L0DeviceTy::synchronizeImpl(__tgt_async_info &AsyncInfo,
                                   bool ReleaseQueue) {
 
@@ -299,6 +305,18 @@ Error L0DeviceTy::synchronizeImpl(__tgt_async_info &AsyncInfo,
     return Plugin::success();
 
   Error SyncErr = Queue->synchronize();
+
+  // All kernels of the queue have finished, so the RPC server no longer needs
+  // to serve them.
+  if (getRPCServer()) {
+    std::lock_guard<std::mutex> Lock(RPCLaunchesMutex);
+    auto It = RPCLaunches.find(&AsyncInfo);
+    if (It != RPCLaunches.end()) {
+      for (uint32_t I = 0; I < It->second; ++I)
+        Plugin.getRPCServer().Thread->finish();
+      RPCLaunches.erase(It);
+    }
+  }
 
   if (ReleaseQueue) {
     releaseQueue(Queue);

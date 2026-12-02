@@ -445,12 +445,19 @@ void SPIRVAsmPrinter::outputGlobalRequirements() {
   }
 
   // Generate the final OpExtensions with strings instead of enums.
+  const bool IsIntel =
+      TM.getTargetTriple().getVendor() == Triple::VendorType::Intel;
   for (const auto &Ext : MAI->Reqs.getExtensions()) {
     MCInst Inst;
     Inst.setOpcode(SPIRV::OpExtension);
-    addStringImm(getSymbolicOperandMnemonic(
-                     SPIRV::OperandCategory::ExtensionOperand, Ext),
-                 Inst);
+    std::string Name = getSymbolicOperandMnemonic(
+        SPIRV::OperandCategory::ExtensionOperand, Ext);
+    // Intel's drivers know this extension by its name before it was renamed
+    // (same capability and semantics).
+    if (IsIntel &&
+        Ext == SPIRV::Extension::SPV_ALTERA_arbitrary_precision_integers)
+      Name = "SPV_INTEL_arbitrary_precision_integers";
+    addStringImm(Name, Inst);
     outputMCInst(Inst);
   }
   // TODO add a pseudo instr for version number.

@@ -227,6 +227,11 @@ Error L0KernelTy::launchImpl(GenericDeviceTy &GenericDevice,
   if (auto Err = setIndirectFlags(L0Device, *Queue->getUserCtx(), KEnv))
     return Err;
 
+  // If we are running an RPC server we want to wake up the server thread
+  // whenever there is a kernel running and let it sleep otherwise.
+  if (L0Device.getRPCServer())
+    L0Device.notifyRPCLaunch(AsyncInfo);
+
   // The next call should unlock the KernelLock internally.
   if (auto Err = Queue->launchKernel(zeKernel, KEnv))
     return Err;

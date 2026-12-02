@@ -73,6 +73,8 @@ static rpc::RPCStatus handleOffloadOpcodes(plugin::GenericDeviceTy &Device,
                                            uint32_t NumLanes) {
   if (NumLanes == 1)
     return handleOffloadOpcodes<1>(Device, Port);
+  else if (NumLanes == 16)
+    return handleOffloadOpcodes<16>(Device, Port);
   else if (NumLanes == 32)
     return handleOffloadOpcodes<32>(Device, Port);
   else if (NumLanes == 64)

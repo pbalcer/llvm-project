@@ -17,8 +17,10 @@
 
 ; CHECK-EXT-DAG: OpCapability FunctionPointersINTEL
 ; CHECK-EXT-DAG: OpExtension "SPV_INTEL_function_pointers"
-; CHECK-EXT-DAG: %[[#FUNCTY:]] = OpTypeFunction
-; CHECK-EXT-DAG: %[[#PTR_CW:]] = OpTypePointer CrossWorkgroup %[[#FUNCTY]]
+; The kernel arguments are plain data pointers, not pointers to the function.
+; CHECK-EXT-DAG: %[[#I8:]] = OpTypeInt 8 0
+; CHECK-EXT-DAG: %[[#PTR_CW:]] = OpTypePointer CrossWorkgroup %[[#I8]]
+; CHECK-EXT-DAG: %[[#FUNCTY:]] = OpTypeFunction %[[#]] %[[#PTR_CW]] %[[#PTR_CW]] %[[#]]
 ; CHECK-EXT-DAG: %[[#PTR_CS:]] = OpTypePointer CodeSectionINTEL %[[#FUNCTY]]
 ; CHECK-EXT-DAG: OpConstantFunctionPointerINTEL %[[#PTR_CS]]
 

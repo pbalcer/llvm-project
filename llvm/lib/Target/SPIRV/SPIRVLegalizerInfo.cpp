@@ -389,9 +389,27 @@ SPIRVLegalizerInfo::SPIRVLegalizerInfo(const SPIRVSubtarget &ST) {
       .legalIf(typeOfLongVectors(0, IsLongVecs))
       .custom();
 
+  // The bit-manipulation expansion of G_BITREVERSE (used without
+  // SPV_KHR_bit_instructions) only handles power-of-2 widths, so widen other
+  // arbitrary-precision integers instead of keeping them legal.
+  getActionDefinitionsBuilder(G_BITREVERSE)
+      .legalFor(allIntScalars)
+      .legalFor(allowedIntVectorTypes)
+      .legalIf([=](const LegalityQuery &Query) {
+        return ExtendedIntScalarsAndVectors(Query) &&
+               isPowerOf2_32(Query.Types[0].getScalarSizeInBits());
+      })
+      .scalarizeIf(typeInSet(0, allBoolVectors), 0)
+      .widenScalarToNextPow2(0)
+      .minScalar(0, s32)
+      .fewerElementsIf(vectorElementCountIsGreaterThan(0, MaxVectorSize),
+                       LegalizeMutations::changeElementCountTo(
+                           0, ElementCount::getFixed(MaxVectorSize)))
+      .moreElementsToNextPow2(0);
+
   getActionDefinitionsBuilder({G_SMIN, G_SMAX, G_UMIN, G_UMAX, G_ABS,
-                               G_BITREVERSE, G_SADDSAT, G_UADDSAT, G_SSUBSAT,
-                               G_USUBSAT, G_SCMP, G_UCMP})
+                               G_SADDSAT, G_UADDSAT, G_SSUBSAT, G_USUBSAT,
+                               G_SCMP, G_UCMP})
       .legalFor(allIntScalars)
       .legalFor(allowedIntVectorTypes)
       .legalIf(ExtendedIntScalarsAndVectors)
@@ -565,8 +583,17 @@ SPIRVLegalizerInfo::SPIRVLegalizerInfo(const SPIRVSubtarget &ST) {
   getActionDefinitionsBuilder(G_ATOMIC_CMPXCHG).alwaysLegal();
   getActionDefinitionsBuilder(G_PREFETCH).alwaysLegal();
 
-  getActionDefinitionsBuilder({G_UADDO, G_USUBO, G_UMULO, G_SMULO})
-      .alwaysLegal();
+  if (ST.canUseExtension(SPIRV::Extension::SPV_KHR_shader_clock))
+    getActionDefinitionsBuilder(G_READCYCLECOUNTER).legalFor({s64});
+
+  // Intel's GPU compiler doesn't implement OpIAddCarry, OpISubBorrow,
+  // OpUMulExtended and OpSMulExtended: lower to plain arithmetic and
+  // comparisons there (multiplications through the OpenCL mul_hi builtins).
+  if (ST.getTargetTriple().getVendor() == Triple::Intel)
+    getActionDefinitionsBuilder({G_UADDO, G_USUBO, G_UMULO, G_SMULO}).lower();
+  else
+    getActionDefinitionsBuilder({G_UADDO, G_USUBO, G_UMULO, G_SMULO})
+        .alwaysLegal();
 
   getActionDefinitionsBuilder({G_SADDO, G_SSUBO}).lower();
 

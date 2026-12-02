@@ -191,6 +191,8 @@ private:
                            MachineInstr &I) const;
 
   bool selectFence(MachineInstr &I) const;
+  bool selectReadCycleCounter(Register ResVReg, SPIRVTypeInst ResType,
+                              MachineInstr &I) const;
 
   bool selectAddrSpaceCast(Register ResVReg, SPIRVTypeInst ResType,
                            MachineInstr &I) const;
@@ -506,6 +508,7 @@ private:
   Register buildVectorSplat(Register ScalarReg, unsigned NumElts,
                             MachineInstr &I) const;
 
+  SPIRVTypeInst getConstituentType(SPIRVTypeInst Type, unsigned Idx) const;
   bool wrapIntoSpecConstantOp(MachineInstr &I,
                               SmallVector<Register> &CompositeArgs) const;
 
@@ -1463,6 +1466,9 @@ bool SPIRVInstructionSelector::spvSelect(Register ResVReg,
 
   case TargetOpcode::G_FENCE:
     return selectFence(I);
+
+  case TargetOpcode::G_READCYCLECOUNTER:
+    return selectReadCycleCounter(ResVReg, ResType, I);
 
   case TargetOpcode::G_STACKSAVE:
     return selectStackSave(ResVReg, ResType, I);
@@ -2783,6 +2789,20 @@ bool SPIRVInstructionSelector::selectUnmergeValues(MachineInstr &I) const {
       MIB.constrainAllUses(TII, TRI, RBI);
     }
   }
+  return true;
+}
+
+bool SPIRVInstructionSelector::selectReadCycleCounter(Register ResVReg,
+                                                      SPIRVTypeInst ResType,
+                                                      MachineInstr &I) const {
+  // The legalizer only accepts G_READCYCLECOUNTER with SPV_KHR_shader_clock.
+  Register ScopeReg = buildI32ConstantInEntryBlock(SPIRV::Scope::Subgroup, I);
+  MachineBasicBlock &BB = *I.getParent();
+  BuildMI(BB, I, I.getDebugLoc(), TII.get(SPIRV::OpReadClockKHR))
+      .addDef(ResVReg)
+      .addUse(GR.getSPIRVTypeID(ResType))
+      .addUse(ScopeReg)
+      .constrainAllUses(TII, TRI, RBI);
   return true;
 }
 
@@ -5349,8 +5369,31 @@ bool SPIRVInstructionSelector::selectGEP(Register ResVReg,
 }
 
 // Maybe wrap a value into OpSpecConstantOp
+// Returns the type of the \p Idx-th constituent of the composite \p Type, or
+// null if unknown.
+SPIRVTypeInst
+SPIRVInstructionSelector::getConstituentType(SPIRVTypeInst Type,
+                                             unsigned Idx) const {
+  if (!Type)
+    return nullptr;
+  switch (Type->getOpcode()) {
+  case SPIRV::OpTypeStruct:
+    if (Idx + 1 >= Type->getNumOperands())
+      return nullptr;
+    return GR.getSPIRVTypeForVReg(Type->getOperand(Idx + 1).getReg());
+  case SPIRV::OpTypeArray:
+  case SPIRV::OpTypeVector:
+    return GR.getSPIRVTypeForVReg(Type->getOperand(1).getReg());
+  default:
+    return nullptr;
+  }
+}
+
 bool SPIRVInstructionSelector::wrapIntoSpecConstantOp(
     MachineInstr &I, SmallVector<Register> &CompositeArgs) const {
+  SPIRVTypeInst ResType =
+      I.getNumExplicitDefs() ? GR.getSPIRVTypeForVReg(I.getOperand(0).getReg())
+                             : SPIRVTypeInst();
   unsigned Lim = I.getNumExplicitOperands();
   for (unsigned i = I.getNumExplicitDefs() + 1; i < Lim; ++i) {
     Register OpReg = I.getOperand(i).getReg();
@@ -5365,18 +5408,30 @@ bool SPIRVInstructionSelector::wrapIntoSpecConstantOp(
       CompositeArgs.push_back(OpReg);
       continue;
     }
+    SPIRVTypeInst WrapType = OpType;
+    if (OpType->getOpcode() == SPIRV::OpTypePointer &&
+        GR.getPointerStorageClass(OpType) ==
+            SPIRV::StorageClass::CodeSectionINTEL) {
+      // A function pointer constant may be used as is if the aggregate's
+      // member is a CodeSectionINTEL pointer too (functions in the
+      // CodeSectionINTEL address space); a cast to another storage class
+      // would not match the member type.
+      SPIRVTypeInst MemberType = getConstituentType(
+          ResType, i - I.getNumExplicitDefs() - 1);
+      if (MemberType && MemberType->getOpcode() == SPIRV::OpTypePointer &&
+          GR.getPointerStorageClass(MemberType) ==
+              SPIRV::StorageClass::CodeSectionINTEL) {
+        CompositeArgs.push_back(OpReg);
+        continue;
+      }
+      WrapType = GR.changePointerStorageClass(OpType,
+                                              SPIRV::StorageClass::Function, I);
+    }
     MachineFunction *MF = I.getMF();
     Register WrapReg = GR.find(OpDefine, MF);
     if (WrapReg.isValid()) {
       CompositeArgs.push_back(WrapReg);
       continue;
-    }
-    SPIRVTypeInst WrapType = OpType;
-    if (OpType->getOpcode() == SPIRV::OpTypePointer &&
-        GR.getPointerStorageClass(OpType) ==
-            SPIRV::StorageClass::CodeSectionINTEL) {
-      WrapType = GR.changePointerStorageClass(OpType,
-                                              SPIRV::StorageClass::Function, I);
     }
     WrapReg = createTempVReg(WrapType);
     CompositeArgs.push_back(WrapReg);

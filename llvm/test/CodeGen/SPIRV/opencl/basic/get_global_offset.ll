@@ -11,7 +11,7 @@
 ; CHECK-DAG: %[[#vec_ty:]] = OpTypeVector %[[#int64_ty]] 3
 ; CHECK-DAG: %[[#func2_ty:]] = OpTypeFunction %[[#vec_ty]]
 ;; TODO: add 64-bit constant defs
-; CHECK-DAG: %[[#f2_decl]] = OpFunction %[[#vec_ty]] Pure %[[#func2_ty]]
+; CHECK-DAG: %[[#f2_decl]] = OpFunction %[[#vec_ty]] Const %[[#func2_ty]]
 ; CHECK: OpFunctionEnd
 ;; Check that the function register name does not match other registers
 ; CHECK-NOT: %[[#void_ty]] = OpFunction

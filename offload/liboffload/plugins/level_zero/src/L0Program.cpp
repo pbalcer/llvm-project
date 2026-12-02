@@ -36,6 +36,23 @@ Error L0GlobalHandlerTy::getGlobalMetadataFromDevice(GenericDeviceTy &Device,
   return Plugin::success();
 }
 
+bool L0GlobalHandlerTy::isSymbolInImage(GenericDeviceTy &Device,
+                                        DeviceImageTy &Image,
+                                        StringRef SymName) {
+  if (GenericGlobalHandlerTy::isSymbolInImage(Device, Image, SymName))
+    return true;
+
+  size_t SymbolSize = 0;
+  void *SymbolAddr = nullptr;
+  std::string Name = SymName.str();
+  if (auto Err = L0ProgramTy::makeL0Program(Image).getSymbolMetadata(
+          Name.c_str(), &SymbolAddr, &SymbolSize)) {
+    consumeError(std::move(Err));
+    return false;
+  }
+  return true;
+}
+
 bool L0GlobalHandlerTy::isExportedSymbol(uint32_t Flags) {
   // Images returned by the Level Zero runtime do not correctly expose kernel
   // functions as global symbols. Bypass the normal ELF handling.here.

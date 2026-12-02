@@ -13,6 +13,7 @@
 #ifndef OPENMP_LIBOMPTARGET_PLUGINS_NEXTGEN_LEVEL_ZERO_L0DEVICE_H
 #define OPENMP_LIBOMPTARGET_PLUGINS_NEXTGEN_LEVEL_ZERO_L0DEVICE_H
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include "L0CmdListManager.h"
@@ -22,6 +23,7 @@
 #include "L0Queue.h"
 #include "PluginInterface.h"
 #include <cstdint>
+#include <mutex>
 #include <limits>
 
 namespace llvm::offload::plugin {
@@ -153,6 +155,12 @@ class L0DeviceTy final : public GenericDeviceTy {
   /// Helper function to call global constructors or destructors.
   Error callGlobalCtorDtorCommon(GenericPluginTy &Plugin, DeviceImageTy &Image,
                                  bool IsCtor);
+
+  /// Kernels launched per queue while an RPC server runs, which the server must
+  /// keep serving until the queue is synchronized. Level Zero has no portable
+  /// host callback on kernel completion, unlike CUDA's `cuLaunchHostFunc`.
+  std::mutex RPCLaunchesMutex;
+  llvm::DenseMap<__tgt_async_info *, uint32_t> RPCLaunches;
 
 public:
   L0DeviceTy(GenericPluginTy &Plugin, int32_t DeviceId, int32_t NumDevices,
@@ -588,6 +596,26 @@ public:
   /// implemented for SPIR-V.
   uint64_t getClockFrequency() const override { return 0; }
   uint64_t getHardwareParallelism() const override { return getTotalThreads(); }
+
+  /// Run the RPC server for host services (e.g. the GPU libc's `printf`) if the
+  /// image uses it.
+  bool shouldSetupRPCServer() const override { return true; }
+
+  /// The RPC interface should have enough space for all available parallelism.
+  uint64_t requestedRPCPortCount() const override {
+    return getHardwareParallelism();
+  }
+
+  /// The RPC client indexes its buffers by the subgroup size it runs with, which
+  /// the driver picks per kernel, so the server must agree on a fixed one: images
+  /// using RPC must require subgroups of this size (e.g. through
+  /// `intel_reqd_sub_group_size`).
+  static constexpr uint32_t RPCSubgroupSize = 16;
+  uint32_t getRPCNumLanes() const override { return RPCSubgroupSize; }
+
+  /// Tell the RPC server that a kernel was launched on the queue of \p AsyncInfo,
+  /// so it serves requests until the queue is synchronized.
+  void notifyRPCLaunch(__tgt_async_info *AsyncInfo);
   Error getDeviceMemorySize(uint64_t &DSize) override {
     DSize = getGlobalMemorySize();
     return Plugin::success();

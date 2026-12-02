@@ -55,33 +55,33 @@ define void @fn4() inlinehint {
 define void @fn5() readnone {
   ret void
 }
-; CHECK: %[[#FN5]] = OpFunction %[[#VOID]] Pure %[[#FN]]
+; CHECK: %[[#FN5]] = OpFunction %[[#VOID]] Const %[[#FN]]
 ; CHECK: OpFunctionEnd
 
 
 define void @fn6() memory(none) {
   ret void
 }
-; CHECK: %[[#FN6]] = OpFunction %[[#VOID]] Pure %[[#FN]]
+; CHECK: %[[#FN6]] = OpFunction %[[#VOID]] Const %[[#FN]]
 ; CHECK: OpFunctionEnd
 
 
 define void @fn7() readonly {
   ret void
 }
-; CHECK: %[[#FN7]] = OpFunction %[[#VOID]] Const %[[#FN]]
+; CHECK: %[[#FN7]] = OpFunction %[[#VOID]] Pure %[[#FN]]
 ; CHECK: OpFunctionEnd
 
 
 define void @fn8() memory(read) {
   ret void
 }
-; CHECK: %[[#FN8]] = OpFunction %[[#VOID]] Const %[[#FN]]
+; CHECK: %[[#FN8]] = OpFunction %[[#VOID]] Pure %[[#FN]]
 ; CHECK: OpFunctionEnd
 
 
 define void @fn9() alwaysinline readnone {
   ret void
 }
-; CHECK: %[[#FN9]] = OpFunction %[[#VOID]] Inline|Pure %[[#FN]]
+; CHECK: %[[#FN9]] = OpFunction %[[#VOID]] Inline|Const %[[#FN]]
 ; CHECK: OpFunctionEnd
